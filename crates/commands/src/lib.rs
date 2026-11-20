@@ -1057,9 +1057,17 @@ impl Command {
                     .parts()
                     .iter()
                     .find(|p| p.bodies.iter().any(|b| b.id == id))
-                    .map(|p| p.id)
                     .ok_or_else(|| DocumentError("Peça inexistente.".into()))?;
-                rebuilds.request(doc, part)?;
+                // Só precisa reconstruir a peça quando alguma operação do histórico
+                // depende deste corpo; mover um corpo independente altera apenas sua pose.
+                if part
+                    .features
+                    .iter()
+                    .any(|f| f.operation.references().contains(&id))
+                {
+                    let part_id = part.id;
+                    rebuilds.request(doc, part_id)?;
+                }
             }
             Self::MoveInstance { id, placement } => doc.move_instance(id, placement)?,
             Self::RemoveBody { id } => {

@@ -2,8 +2,9 @@
 //! O leitor nunca extrai caminhos do arquivo para o sistema de arquivos.
 use super::ImportError;
 use nator_document::{
-    Body, BodyId, Document, Instance, InstanceId, MAX_ELEMENTS, MAX_SCENE_TRIANGLES, MeshAsset,
-    Part, PartId, SketchId, SketchRecord, WorkPlaneId, WorkPlaneRecord,
+    Body, BodyId, Document, Instance, InstanceId, MAX_ELEMENTS, MAX_PROJECT_TRIANGLES,
+    MAX_SCENE_TRIANGLES, MeshAsset, Part, PartId, SketchId, SketchRecord, WorkPlaneId,
+    WorkPlaneRecord,
 };
 use nator_geometry::{Mesh, Placement, Point3, RgbColor};
 use serde::{Deserialize, Serialize};
@@ -70,7 +71,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 /// Versão 53: grupos rígidos (`groups[].rigid`); ausente, o grupo é organizacional.
 /// Versão 54: operação `Piece`, uma parte desconectada do resultado de outra operação.
 /// Versão 55: plano limite de extrusão capturado de uma face externa.
-pub const FORMAT_VERSION: u32 = 55;
+pub const FORMAT_VERSION: u32 = 56;
 const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_EXPANDED_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
@@ -462,10 +463,8 @@ pub fn read_project(path: &Path) -> Result<Document, ImportError> {
             total_triangles = total_triangles
                 .checked_add(mesh.triangles().len())
                 .ok_or_else(|| ImportError("Contagem geométrica excessiva.".into()))?;
-            if total_triangles > MAX_SCENE_TRIANGLES {
-                return Err(ImportError(
-                    "Projeto excede dois milhões de triângulos.".into(),
-                ));
+            if total_triangles > MAX_PROJECT_TRIANGLES {
+                return Err(ImportError("Projeto excede o limite de triângulos.".into()));
             }
             let brep = if let Some(path) = body.brep_path {
                 if path != format!("breps/{}.brep", body.id) || !expected_names.insert(path.clone())

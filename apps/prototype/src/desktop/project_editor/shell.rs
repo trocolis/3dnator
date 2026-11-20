@@ -259,6 +259,7 @@ impl Action {
                 SolidTool::Shell => Icon::Shell,
                 SolidTool::MergeFaces => Icon::Join,
                 SolidTool::RemoveFaces => Icon::Delete,
+                SolidTool::RepairBody => Icon::RepairBody,
                 SolidTool::Mirror => Icon::Mirror,
                 SolidTool::LinearPattern | SolidTool::CircularPattern => Icon::Pattern,
                 SolidTool::Split => Icon::Split,
@@ -370,6 +371,7 @@ const SEARCH_ACTIONS: &[Action] = &[
     Action::Solid(SolidTool::Shell),
     Action::Solid(SolidTool::MergeFaces),
     Action::Solid(SolidTool::RemoveFaces),
+    Action::Solid(SolidTool::RepairBody),
     Action::Solid(SolidTool::Hole),
     Action::Solid(SolidTool::Join),
     Action::Solid(SolidTool::Cut),
@@ -689,7 +691,61 @@ impl Editor {
             Target::Revolve => self.activate_action(context, Action::Solid(SolidTool::Revolve)),
             Target::Fillet => self.activate_action(context, Action::Solid(SolidTool::Fillet)),
             Target::Chamfer => self.activate_action(context, Action::Solid(SolidTool::Chamfer)),
+            Target::RemoveFace => self.delete_selected_face(context),
             Target::Move => self.activate_action(context, Action::MoveCopy),
+        }
+    }
+
+    /// No modo Construção, a tecla Delete exclui a operação selecionada na linha do tempo
+    /// ou remove diretamente a face selecionada do corpo da peça ativa.
+    fn delete_selected_face(&mut self, context: &egui::Context) {
+        let tab = self.current().id;
+        let Some(part) = self.current().active_part else {
+            return;
+        };
+        if !self.busy()
+            && self.feature_edit.is_none()
+            && let Some((_, _, output)) = self
+                .timeline
+                .selected
+                .filter(|(t, p, _)| *t == tab && *p == part)
+        {
+            self.request_feature_removal(context, tab, part, output);
+            return;
+        }
+        if !self.selection_active()
+            || self.current().sketch_edit.is_some()
+            || self.pick_mode != navigation::PickMode::Face
+        {
+            return;
+        }
+        let Some(pick) = self.selected_pick().cloned() else {
+            return;
+        };
+        if pick.part != part || !self.current().in_edit(&pick) {
+            return;
+        }
+        if !nator_kernel::is_available() {
+            self.status.warning(text(T::KernelUnavailable));
+            return;
+        }
+        match self.current().session.document().face_at(&pick) {
+            Ok(face) => {
+                self.current_mut().picked = None;
+                self.prepare_command(
+                    context,
+                    tab,
+                    Command::AddFeature {
+                        part,
+                        name: text(T::RemoveFaces).into(),
+                        operation: nator_document::features::Operation::RemoveFaces {
+                            base: pick.body,
+                            faces: vec![face],
+                        },
+                    },
+                );
+            }
+            Err(error) => self.status.error(error.to_string()),
         }
     }
     fn activate_action(&mut self, context: &egui::Context, action: Action) {
@@ -1582,6 +1638,7 @@ impl Editor {
                         Action::Solid(SolidTool::Fillet),
                         Action::Solid(SolidTool::Chamfer),
                         Action::Solid(SolidTool::Shell),
+                        Action::Solid(SolidTool::RepairBody),
                         Action::Paint,
                     ],
                 );

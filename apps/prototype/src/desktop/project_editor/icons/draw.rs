@@ -987,6 +987,14 @@ fn draw(p: &Pen, icon: Icon) {
             p.cube();
             p.line(&[[7.5, 12.5], [10.8, 15.8], [16.8, 9.2]], p.positive, 2.4);
         }
+        Icon::RepairBody => {
+            // Cubo sólido com destaque de reparo (chave/cruz limpa na cor de ação).
+            p.cube();
+            p.disc(15.5, 15.5, 5.2, p.surface);
+            p.ring(15.5, 15.5, 5.2, p.accent, 1.8);
+            p.line(&[[13., 15.5], [18., 15.5]], p.accent, 2.0);
+            p.line(&[[15.5, 13.], [15.5, 18.]], p.accent, 2.0);
+        }
         Icon::Split => {
             p.cube();
             let plane = [[1., 15.5], [21., 3.], [22., 6.], [2., 18.5]];

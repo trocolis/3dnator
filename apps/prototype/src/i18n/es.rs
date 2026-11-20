@@ -112,6 +112,10 @@ pub fn text(key: Text) -> &'static str {
         Text::RemoveVertex => "Eliminar vértice",
         Text::MergeAreas => "Unir áreas",
         Text::RemoveFaces => "Eliminar caras",
+        Text::RepairBody => "Reparar cuerpo",
+        Text::RepairBodyHint => {
+            "Uniformiza el cuerpo, elimina microfisuras y une todas las superficies que pueden formar una sola."
+        }
         Text::RemoveFacesHint => {
             "Elija redondeos, chaflanes o agujeros: las caras vecinas se extienden para cerrar el sólido. Si la selección no sale sola, las caras que deben salir también aparecen en rojo; doble clic en una cara ya las incluye."
         }

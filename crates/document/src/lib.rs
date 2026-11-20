@@ -19,7 +19,9 @@ pub mod work_planes;
 pub use work_planes::{WorkPlane, WorkPlaneRecord};
 
 pub const MAX_ELEMENTS: usize = 10_000;
-pub const MAX_SCENE_TRIANGLES: usize = 2_000_000;
+pub const MAX_SCENE_TRIANGLES: usize = 8_000_000;
+/// Total de triângulos em todos os corpos do projeto, incluindo os ocultos do histórico.
+pub const MAX_PROJECT_TRIANGLES: usize = 16_000_000;
 
 macro_rules! identifier {
     ($name:ident) => {
@@ -1330,7 +1332,7 @@ impl Document {
                     .ok_or_else(|| DocumentError("Contagem geométrica excessiva.".into()))?;
             }
         }
-        if total_triangles > MAX_SCENE_TRIANGLES || total_vertices > MAX_SCENE_TRIANGLES * 3 {
+        if total_triangles > MAX_PROJECT_TRIANGLES || total_vertices > MAX_PROJECT_TRIANGLES * 3 {
             return Err(DocumentError(
                 "O projeto excede os limites geométricos deste protótipo.".into(),
             ));
@@ -1721,7 +1723,7 @@ mod tests {
 
     #[test]
     fn prevents_vertex_amplification_by_instances() -> Result<(), Box<dyn Error>> {
-        let mut vertices = vec![[0.; 3]; 1000];
+        let mut vertices = vec![[0.; 3]; MAX_SCENE_TRIANGLES * 3 / 6000 + 1];
         vertices[1] = [1., 0., 0.];
         vertices[2] = [0., 1., 0.];
         let asset = Arc::new(MeshAsset::new(Mesh::new(vertices, vec![[0, 1, 2]])?));

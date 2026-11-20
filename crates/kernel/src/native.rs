@@ -67,6 +67,7 @@ unsafe extern "C" {
     fn nator_transform(body: *const c_void, matrix: *const f64) -> *mut c_void;
     fn nator_opposite_face(body: *const c_void, index: usize, output: *mut usize) -> bool;
     fn nator_merge_faces(body: *const c_void, faces: *const usize, count: usize) -> *mut c_void;
+    fn nator_repair_body(body: *const c_void) -> *mut c_void;
     fn nator_remove_faces(body: *const c_void, faces: *const usize, count: usize) -> *mut c_void;
     fn nator_shell(
         body: *const c_void,
@@ -773,6 +774,21 @@ impl Solid {
             ));
         }
         Ok(merged)
+    }
+
+    /// Uniformiza o corpo, remove micro-fendas e une todas as faces e arestas no mesmo
+    /// domínio geométrico (planas ou curvas), preservando os nomes das faces herdadas.
+    pub fn repair_body(&self, owner: &str) -> Result<Self, KernelError> {
+        owner_name(owner)?;
+        // SAFETY: ponteiro válido enquanto `self` existir; a ponte não modifica `self`.
+        Self::from_pointer(unsafe { nator_repair_body(self.pointer.as_ptr()) })?.with_inherited(
+            &[&self.faces],
+            &Inheritance {
+                owner,
+                generated: "repaired",
+                modified_suffix: None,
+            },
+        )
     }
 
     /// Remove faces (arredondamentos, chanfros, furos) e estende as vizinhas para fechar o

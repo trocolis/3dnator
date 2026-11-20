@@ -1,5 +1,12 @@
 # Histórico de mudanças
 
+## 0.64.0 — 20/11/2026
+
+- Montagens grandes e importação STEP: corrigida a validação de aparências (`validate_appearances`), que somava todos os corpos do projeto (inclusive sem pintura e ocultos do histórico paramétrico) contra o limite de 2 milhões de triângulos, impedindo importar novos componentes STEP em montagens grandes. O limite da cena ativa passa a ser 8 milhões de triângulos (`MAX_SCENE_TRIANGLES`) e o limite total do projeto incluindo corpos ocultos do histórico passa a ser 16 milhões (`MAX_PROJECT_TRIANGLES`); a validação de aparências passa a contar apenas geometrias de aparência.
+- Construção: selecionar uma face de um corpo da peça ativa e pressionar **Del** agora remove a face diretamente (além da ferramenta *Remover faces*), preservando a exclusão de operações quando um cartão está selecionado na linha do tempo.
+- Mover (Construção): mover um corpo que não é referenciado por nenhuma operação do histórico da peça passa a alterar apenas sua posição sem reconstruir toda a peça.
+- Construção: nova ferramenta **Reparar corpo** no grupo **Modificar** (e na busca), que uniformiza o sólido escolhido, corrige micro-fendas e tolerâncias via `ShapeFix_Shape` e une todas as faces e arestas no mesmo domínio geométrico (`ShapeUpgrade_UnifySameDomain`), eliminando faces divididas. Ao criar um novo corpo ou aumentar um corpo existente pela Extrusão, o reparo é executado automaticamente no corpo resultante (preservando projetos antigos com *Unir áreas* logo após a extrusão). Formato interno 56, com leitura das versões 1–56.
+
 ## 0.63.0 — 20/11/2026
 
 - Mover (Montagem e Construção): painel unificado mantendo o seletor de Modo de movimentação no topo, a seção específica de cada modo logo abaixo e a mesma seção **Translação** (posições X/Y/Z, rotação por eixo e trava com ícone de cadeado) em todos os modos, preservando os valores ao alternar entre eles. No modo ponto a ponto, os pontos de origem já aparecem automaticamente no objeto alvo na posição atual (inclusive após movimentações anteriores) e passam a ser exibidos de forma discreta, destacando-se ao posicionar o cursor em cima.

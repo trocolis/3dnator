@@ -413,6 +413,9 @@ pub enum Operation {
     /// fecharem o sólido, como a exclusão de faces de outros CADs. Útil em STEP importado,
     /// onde o arredondamento não está no histórico.
     RemoveFaces { base: BodyId, faces: Vec<FaceRef> },
+    /// Uniformiza o corpo, remove micro-fendas e une todas as superfícies que podem formar
+    /// uma só, eliminando faces divididas.
+    RepairBody { base: BodyId },
     /// Ressalto ou rebaixo ao longo do contorno de uma face plana, para fechar tampas.
     Lip {
         base: BodyId,
@@ -753,6 +756,7 @@ impl Operation {
             | Self::Lip { base, .. }
             | Self::MergeFaces { base, .. }
             | Self::RemoveFaces { base, .. }
+            | Self::RepairBody { base }
             | Self::ScrewBoss { base, .. }
             | Self::SnapFit { base, .. } => vec![*base],
             _ => Vec::new(),
@@ -1037,7 +1041,8 @@ impl Feature {
             }
             Operation::Pattern { base, .. }
             | Operation::Mirror { base, .. }
-            | Operation::ComponentCut { base, .. } => body(base)?,
+            | Operation::ComponentCut { base, .. }
+            | Operation::RepairBody { base } => body(base)?,
             Operation::Split {
                 base,
                 cutting_plane,
@@ -1709,7 +1714,7 @@ pub fn validate(part: &Part) -> Result<(), DocumentError> {
                     return Err(DocumentError("Centro da parte separada inválido.".into()));
                 }
             }
-            Operation::Boolean { .. } => {}
+            Operation::Boolean { .. } | Operation::RepairBody { .. } => {}
         }
         ready.insert(f.output);
     }

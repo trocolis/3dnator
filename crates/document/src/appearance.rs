@@ -174,17 +174,10 @@ impl Document {
             }
         }
         let triangles = self
-            .parts
+            .appearances
             .iter()
-            .flat_map(|p| &p.bodies)
-            .map(|body| {
-                self.body_appearance(body.id)
-                    .and_then(|a| a.geometry.as_ref())
-                    .unwrap_or(&body.geometry)
-                    .mesh()
-                    .triangles()
-                    .len() as u64
-            })
+            .filter_map(|appearance| appearance.geometry.as_ref())
+            .map(|geometry| geometry.mesh().triangles().len() as u64)
             .sum::<u64>();
         if triangles > MAX_SCENE_TRIANGLES as u64 {
             return Err(DocumentError(

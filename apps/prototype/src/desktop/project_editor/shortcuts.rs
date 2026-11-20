@@ -41,6 +41,7 @@ pub(super) enum Target {
     Revolve,
     Fillet,
     Chamfer,
+    RemoveFace,
     Move,
 }
 impl Target {
@@ -58,6 +59,7 @@ impl Target {
             Self::Revolve => T::Revolve,
             Self::Fillet => T::Fillet,
             Self::Chamfer => T::Chamfer,
+            Self::RemoveFace => T::RemoveFaces,
             Self::Move => T::MoveMenu,
         }
     }
@@ -76,6 +78,7 @@ impl Target {
             Self::Revolve => Icon::Revolve,
             Self::Fillet => Icon::Fillet,
             Self::Chamfer => Icon::Chamfer,
+            Self::RemoveFace => Icon::Delete,
             Self::Move => Icon::Move,
         }
     }
@@ -141,6 +144,7 @@ pub(super) fn bindings() -> Vec<Binding> {
         bind("model.revolve", Model, Target::Revolve, K::R),
         bind("model.fillet", Model, Target::Fillet, K::F),
         bind("model.chamfer", Model, Target::Chamfer, K::C),
+        bind("model.remove_face", Model, Target::RemoveFace, K::Delete),
         bind("assembly.move", Assembly, Target::Move, K::M),
     ]
 }

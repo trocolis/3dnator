@@ -77,6 +77,7 @@ pub(super) fn operation_icon(operation: &Operation) -> Icon {
         Operation::ComponentCut { .. } => Icon::ComponentCut,
         Operation::Lip { .. } => Icon::Lip,
         Operation::MergeFaces { .. } => Icon::Join,
+        Operation::RepairBody { .. } => Icon::RepairBody,
         Operation::RemoveFaces { .. } => Icon::Delete,
         Operation::ScrewBoss { .. } => Icon::ScrewBoss,
         Operation::SnapFit { .. } => Icon::SnapFit,
@@ -473,7 +474,7 @@ impl Editor {
 
     /// Exclui de imediato quando nada depende do resultado; caso contrário, pede confirmação
     /// listando as dependentes.
-    fn request_feature_removal(
+    pub(super) fn request_feature_removal(
         &mut self,
         context: &egui::Context,
         tab: u64,

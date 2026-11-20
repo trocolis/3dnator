@@ -110,6 +110,10 @@ pub fn text(key: Text) -> &'static str {
         Text::RemoveVertex => "Remove vertex",
         Text::MergeAreas => "Merge areas",
         Text::RemoveFaces => "Remove faces",
+        Text::RepairBody => "Repair body",
+        Text::RepairBodyHint => {
+            "Unifies the body, closes micro-gaps, and merges all surfaces that can form a single face."
+        }
         Text::RemoveFacesHint => {
             "Pick fillets, chamfers or holes: the neighboring faces extend to close the solid. If the selection does not come off alone, the faces that must go too show in red; double-click a face to include them right away."
         }

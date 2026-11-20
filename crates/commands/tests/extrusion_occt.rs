@@ -1387,8 +1387,8 @@ fn joined_extrusions_merge_new_faces_with_coplanar_neighbours_only() -> Result<(
             "{axis} {offset}"
         );
     }
-    // As duas faces antigas do topo, ambas sem nada novo, não se juntam.
-    assert_eq!(planar_faces(&s, joined, 2, 10.)?, 2);
+    // O reparo automático na extrusão une também as faces divididas do topo.
+    assert_eq!(planar_faces(&s, joined, 2, 10.)?, 1);
     assert!((volume(&s, joined)? - (20. * 20. * 10. + 10. * 20. * 5.)).abs() < 1e-6);
     // Desligada, as laterais ficam separadas como antes.
     s.execute(Command::EditFeature {
@@ -1413,6 +1413,24 @@ fn joined_extrusions_merge_new_faces_with_coplanar_neighbours_only() -> Result<(
             "{axis} {offset}"
         );
     }
+    // A ferramenta "Reparar corpo" une todas as faces divididas, preservando o volume.
+    let repaired = created(s.execute(Command::AddFeature {
+        part,
+        name: "Reparar corpo".into(),
+        operation: Operation::RepairBody { base: joined },
+    })?)?;
+    for (axis, offset) in [(0, 20.), (1, 0.), (1, 20.), (2, 10.)] {
+        assert_eq!(
+            planar_faces(&s, repaired, axis, offset)?,
+            1,
+            "{axis} {offset}"
+        );
+    }
+    assert!((volume(&s, repaired)? - (20. * 20. * 10. + 10. * 20. * 5.)).abs() < 1e-6);
+    assert!(s.undo());
+    assert_eq!(planar_faces(&s, joined, 0, 20.)?, 2);
+    assert!(s.redo());
+    assert_eq!(planar_faces(&s, repaired, 0, 20.)?, 1);
     Ok(())
 }
 

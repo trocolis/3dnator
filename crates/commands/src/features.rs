@@ -732,69 +732,6 @@ pub(super) fn region(
     Ok(regions.swap_remove(index))
 }
 
-/// Junção automática de áreas: cada face nova da extrusão (nome do dono) se une às
-/// vizinhas no mesmo plano, numa só face. Faces antigas vizinhas entre si continuam
-/// separadas, como as divisões feitas de propósito pela extrusão zero.
-#[cfg(feature = "occt")]
-fn merge_new_coplanar(solid: Solid, owner: &str) -> Result<Solid, DocumentError> {
-    let count = solid.face_count().map_err(error)?;
-    let planes = (0..count)
-        .map(|face| {
-            Ok(match solid.face_measure(face).map_err(error)?.kind {
-                nator_kernel::FaceKind::Plane { normal, offset } => Some((normal, offset)),
-                _ => None,
-            })
-        })
-        .collect::<Result<Vec<_>, DocumentError>>()?;
-    let same = |a: usize, b: usize| match (planes[a], planes[b]) {
-        (Some((n, d)), Some((m, e))) => {
-            let cosine = nator_geometry::dot(n, m);
-            cosine.abs() > 1. - 1e-9 && (d - e * cosine.signum()).abs() < 1e-6
-        }
-        _ => false,
-    };
-    let new = |face: usize| solid.face_names()[face].starts_with(owner);
-    // Faces de cada aresta, para achar as vizinhas.
-    let mut by_edge = std::collections::HashMap::<usize, Vec<usize>>::new();
-    for face in 0..count {
-        for edge in solid.face_edges(face).map_err(error)? {
-            by_edge.entry(edge).or_default().push(face);
-        }
-    }
-    let mut parent = (0..count).collect::<Vec<_>>();
-    fn root(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
-        }
-        i
-    }
-    for faces in by_edge.values() {
-        if let [a, b] = faces[..]
-            && a != b
-            && (new(a) || new(b))
-            && same(a, b)
-        {
-            let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
-            parent[ra] = rb;
-        }
-    }
-    let mut groups = std::collections::HashMap::<usize, Vec<usize>>::new();
-    for face in 0..count {
-        let r = root(&mut parent, face);
-        groups.entry(r).or_default().push(face);
-    }
-    let chosen = groups
-        .into_values()
-        .filter(|g| g.len() > 1)
-        .flatten()
-        .collect::<Vec<_>>();
-    if chosen.len() < 2 {
-        return Ok(solid);
-    }
-    solid.merge_faces(&chosen, owner).map_err(error)
-}
-
 #[cfg(feature = "occt")]
 pub(super) fn boolean_mode(mode: BooleanMode) -> u32 {
     match mode {
@@ -1410,12 +1347,24 @@ pub(super) fn construct(
                             .boolean(&extrusion, boolean_mode(combine.mode), &owner)
                             .map_err(error)?;
                         if combine.merge_coplanar && combine.mode == BooleanMode::Join {
-                            merge_new_coplanar(joined, &owner)?
+                            joined.repair_body(&owner).map_err(error)?
                         } else {
                             joined
                         }
                     }
-                    None => extrusion,
+                    None => {
+                        // Projetos anteriores ao reparo automático podem ter um `Unir áreas`
+                        // explícito sobre este corpo; nesse caso ele próprio faz a união.
+                        let merged_later = piece.features.iter().any(|f| {
+                            !f.suppressed
+                                && matches!(f.operation, Operation::MergeFaces { base, .. } if base == output)
+                        });
+                        if merged_later {
+                            extrusion
+                        } else {
+                            extrusion.repair_body(&owner).map_err(error)?
+                        }
+                    }
                 }
             }
         }
@@ -1622,6 +1571,10 @@ pub(super) fn construct(
             indices.sort_unstable();
             indices.dedup();
             solid.remove_faces(&indices, &owner).map_err(error)?
+        }
+        Operation::RepairBody { base } => {
+            let (solid, _) = source(doc, part, *base)?;
+            solid.repair_body(&owner).map_err(error)?
         }
         Operation::Lip { base, face, spec } => {
             let (solid, bytes) = source(doc, part, *base)?;

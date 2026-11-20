@@ -144,6 +144,8 @@ pub enum Text {
     MergeAreas,
     RemoveFaces,
     RemoveFacesHint,
+    RepairBody,
+    RepairBodyHint,
     UnlinkedEnds,
     FixElement,
     ReleaseElement,
@@ -1446,6 +1448,10 @@ fn pt(key: Text) -> &'static str {
         Text::RemoveVertex => "Remover vértice",
         Text::MergeAreas => "Unir áreas",
         Text::RemoveFaces => "Remover faces",
+        Text::RepairBody => "Reparar corpo",
+        Text::RepairBodyHint => {
+            "Uniformiza o corpo, remove micro-fendas e une todas as superfícies que podem formar uma só."
+        }
         Text::RemoveFacesHint => {
             "Escolha arredondamentos, chanfros ou furos: as faces vizinhas se estendem para fechar o sólido. Se a seleção não sair sozinha, as faces que precisam sair junto aparecem em vermelho; duplo clique numa face já as inclui."
         }

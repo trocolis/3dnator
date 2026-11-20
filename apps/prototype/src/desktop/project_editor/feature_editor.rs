@@ -45,6 +45,7 @@ pub(super) enum Tool {
     Shell,
     MergeFaces,
     RemoveFaces,
+    RepairBody,
     Hole,
     LinearPattern,
     CircularPattern,
@@ -72,6 +73,7 @@ impl Tool {
             Self::Shell => T::Shell,
             Self::MergeFaces => T::MergeAreas,
             Self::RemoveFaces => T::RemoveFaces,
+            Self::RepairBody => T::RepairBody,
             Self::Hole => T::HoleTool,
             Self::LinearPattern => T::RectangularPattern,
             Self::CircularPattern => T::CircularPattern,
@@ -99,6 +101,7 @@ impl Tool {
             Self::Shell => Icon::Shell,
             Self::MergeFaces => Icon::Join,
             Self::RemoveFaces => Icon::Delete,
+            Self::RepairBody => Icon::RepairBody,
             Self::Mirror => Icon::Mirror,
             Self::LinearPattern | Self::CircularPattern => Icon::Pattern,
             Self::Split => Icon::Split,
@@ -1048,6 +1051,10 @@ impl Draft {
                 let mut faces = faces.into_iter().map(Kept::Face);
                 d.kept_topology = faces.next();
                 d.extra_topology = faces.collect();
+            }
+            Operation::RepairBody { base } => {
+                d.tool = Tool::RepairBody;
+                d.base = Some(base);
             }
             Operation::Lip { base, face, spec } => {
                 d.tool = Tool::Lip;
@@ -2092,6 +2099,7 @@ impl Draft {
                 base,
                 faces: self.chosen_faces(),
             },
+            Tool::RepairBody => Operation::RepairBody { base },
             Tool::Lip => Operation::Lip {
                 base,
                 face,
@@ -2380,7 +2388,8 @@ impl Editor {
             | Tool::CircularPattern
             | Tool::Mirror
             | Tool::Split
-            | Tool::CheckSolid => {
+            | Tool::CheckSolid
+            | Tool::RepairBody => {
                 d.base = suggestion;
                 d.field = if suggestion.is_none() {
                     Some(Field::Base)
@@ -2661,6 +2670,7 @@ impl Editor {
                     Tool::LinearPattern | Tool::CircularPattern => pattern_panel(ui, &mut d, &part),
                     Tool::Mirror | Tool::Split => plane_panel(ui, &mut d, &part),
                     Tool::CheckSolid => check_panel(ui, &mut d, &part),
+                    Tool::RepairBody => repair_body_panel(ui, &mut d, &part),
                     Tool::BedFace => bed_panel(ui, &mut d, &part, bed),
                     Tool::ComponentCut => fastening::component_panel(ui, &mut d, &part),
                     Tool::Lip => fastening::lip_panel(ui, &mut d),
@@ -3745,6 +3755,15 @@ fn bed_panel(ui: &mut egui::Ui, d: &mut Draft, part: &nator_document::Part, bed:
 }
 
 /// Resultado da análise e, havendo contatos, as escolhas do reparo.
+fn repair_body_panel(ui: &mut egui::Ui, d: &mut Draft, part: &nator_document::Part) {
+    body_selection(ui, d, part, Field::Base, T::BodyField);
+    ui.label(
+        egui::RichText::new(text(T::RepairBodyHint))
+            .small()
+            .color(theme::muted()),
+    );
+}
+
 fn check_panel(ui: &mut egui::Ui, d: &mut Draft, part: &nator_document::Part) {
     body_selection(ui, d, part, Field::Base, T::BodyField);
     if d.base.is_none() {

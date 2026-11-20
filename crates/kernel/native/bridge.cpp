@@ -78,6 +78,8 @@
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <ShapeFix_Shape.hxx>
+#include <ShapeFix_Wire.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
@@ -648,6 +650,105 @@ Shape* nator_merge_faces(const Shape* body, const std::size_t* faces, std::size_
         for (int i = 1; i <= all.Extent(); ++i) {
             for (const auto& modified : history->Modified(all(i))) {
                 table.mark_all(modified, Modified, 0, i - 1);
+            }
+        }
+        shape.origins = table.take();
+    });
+}
+
+// Uniformiza o corpo: corrige micro-fendas e tolerâncias via ShapeFix_Shape e une todas
+// as faces e arestas no mesmo domínio geométrico (planas ou curvas) via
+// ShapeUpgrade_UnifySameDomain, preservando o volume e o mapeamento estável das faces.
+Shape* nator_repair_body(const Shape* body) noexcept {
+    return build([&](Shape& shape) {
+        const auto& original_faces = faces_of(body);
+        auto volume_of = [](const TopoDS_Shape& s) -> double {
+            GProp_GProps props;
+            BRepGProp::VolumeProperties(s, props, 1e-10);
+            return props.Mass();
+        };
+        const double original_volume = volume_of(body->value);
+        auto valid_candidate = [&](const TopoDS_Shape& candidate) -> bool {
+            if (candidate.IsNull() || !BRepCheck_Analyzer(candidate).IsValid()) {
+                return false;
+            }
+            const double vol = volume_of(candidate);
+            if (!std::isfinite(vol)) {
+                return false;
+            }
+            return std::abs(vol - original_volume) <=
+                   1e-3 * std::max(std::abs(original_volume), 1.);
+        };
+
+        TopoDS_Shape current = body->value;
+        Handle(ShapeBuild_ReShape) pre_context;
+        {
+            ShapeFix_Shape fix(current);
+            fix.SetPrecision(1e-6);
+            fix.SetMinTolerance(1e-7);
+            fix.SetMaxTolerance(1e-2);
+            if (!fix.FixWireTool().IsNull()) {
+                fix.FixWireTool()->FixSmallMode() = Standard_True;
+                fix.FixWireTool()->FixGaps3dMode() = Standard_True;
+                fix.FixWireTool()->FixGaps2dMode() = Standard_True;
+            }
+            fix.Perform();
+            const TopoDS_Shape fixed = fix.Shape();
+            if (valid_candidate(fixed)) {
+                current = fixed;
+                pre_context = fix.Context();
+            }
+        }
+
+        Handle(BRepTools_History) unify_history;
+        Handle(ShapeBuild_ReShape) post_context;
+        {
+            ShapeUpgrade_UnifySameDomain unifier(current, Standard_True, Standard_True,
+                                                 Standard_True);
+            unifier.AllowInternalEdges(Standard_False);
+            unifier.SetLinearTolerance(1e-5);
+            unifier.SetAngularTolerance(1e-4);
+            unifier.Build();
+            TopoDS_Shape unified = unifier.Shape();
+            Handle(ShapeBuild_ReShape) candidate_post;
+            if (!unified.IsNull() && !BRepCheck_Analyzer(unified).IsValid()) {
+                ShapeFix_Shape post(unified);
+                post.SetPrecision(1e-6);
+                post.SetMinTolerance(1e-7);
+                post.SetMaxTolerance(1e-2);
+                post.Perform();
+                if (!post.Shape().IsNull()) {
+                    unified = post.Shape();
+                    candidate_post = post.Context();
+                }
+            }
+            if (valid_candidate(unified)) {
+                current = unified;
+                unify_history = unifier.History();
+                post_context = candidate_post;
+            }
+        }
+
+        shape.value = current;
+        OriginTable table(shape.value);
+        auto mark_final = [&](const TopoDS_Shape& candidate, Origin kind, int index) {
+            if (candidate.IsNull()) {
+                return;
+            }
+            const TopoDS_Shape mapped =
+                post_context.IsNull() ? candidate : post_context->Apply(candidate);
+            table.mark_all(mapped, kind, 0, index);
+        };
+        for (int i = 1; i <= original_faces.Extent(); ++i) {
+            const TopoDS_Shape after_pre =
+                pre_context.IsNull() ? original_faces(i) : pre_context->Apply(original_faces(i));
+            mark_final(after_pre, Same, i - 1);
+            if (!unify_history.IsNull()) {
+                for (TopExp_Explorer exp(after_pre, TopAbs_FACE); exp.More(); exp.Next()) {
+                    for (const auto& modified : unify_history->Modified(exp.Current())) {
+                        mark_final(modified, Modified, i - 1);
+                    }
+                }
             }
         }
         shape.origins = table.take();

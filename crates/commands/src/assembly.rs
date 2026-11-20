@@ -140,7 +140,7 @@ fn add_step_body(
     *triangles += mesh.triangles().len();
     if *triangles > nator_document::MAX_SCENE_TRIANGLES {
         return Err(DocumentError(
-            "STEP excede dois milhões de triângulos.".into(),
+            "STEP excede o limite de triângulos da cena.".into(),
         ));
     }
     if body.surface {
