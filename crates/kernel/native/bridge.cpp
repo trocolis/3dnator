@@ -78,7 +78,9 @@
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <ShapeFix_Shape.hxx>
+#include <ShapeFix_ShapeTolerance.hxx>
 #include <ShapeFix_Wire.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -521,31 +523,91 @@ Shape* nator_cut(const Shape* body, const Shape* tool) noexcept {
     });
 }
 
+// Detecta vértices ou arestas com tolerância inflada (> 0,01 mm), que fazem o BOPAlgo
+// acusar auto-interseção falsa e descartar silenciosamente um dos sólidos na booleana.
+static bool has_inflated_tolerance(const TopoDS_Shape& shape) {
+    for (TopExp_Explorer e(shape, TopAbs_VERTEX); e.More(); e.Next()) {
+        if (BRep_Tool::Tolerance(TopoDS::Vertex(e.Current())) > 1e-2) return true;
+    }
+    for (TopExp_Explorer e(shape, TopAbs_EDGE); e.More(); e.Next()) {
+        if (BRep_Tool::Tolerance(TopoDS::Edge(e.Current())) > 1e-2) return true;
+    }
+    return false;
+}
+
+// Limita tolerâncias excessivas em uma cópia independente, mantendo a ordem das faces
+// e aceitando o resultado somente se o sólido permanecer válido no BRepCheck_Analyzer.
+static TopoDS_Shape sanitize_tolerances(const TopoDS_Shape& shape) {
+    if (!has_inflated_tolerance(shape)) return shape;
+    for (double max_tol : {1e-3, 1e-2}) {
+        TopoDS_Shape copy = BRepBuilderAPI_Copy(shape).Shape();
+        ShapeFix_ShapeTolerance limiter;
+        limiter.LimitTolerance(copy, 1e-7, max_tol);
+        if (!copy.IsNull() && BRepCheck_Analyzer(copy).IsValid()) {
+            return copy;
+        }
+    }
+    return shape;
+}
+
+static double shape_volume(const TopoDS_Shape& shape) {
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(shape, props, 1e-6);
+    return std::abs(props.Mass());
+}
+
 Shape* nator_boolean(const Shape* a, const Shape* b, int mode) noexcept {
     return build([&](Shape& shape) {
-        std::unique_ptr<BRepAlgoAPI_BooleanOperation> operation;
-        if (mode == 0) {
-            operation = std::make_unique<BRepAlgoAPI_Fuse>();
-        } else if (mode == 1) {
-            operation = std::make_unique<BRepAlgoAPI_Cut>();
-        } else if (mode == 2) {
-            operation = std::make_unique<BRepAlgoAPI_Common>();
-        } else {
+        if (mode < 0 || mode > 2) {
             throw std::runtime_error("Operação booleana inválida.");
         }
-        TopTools_ListOfShape arguments;
-        TopTools_ListOfShape tools;
-        arguments.Append(a->value);
-        tools.Append(b->value);
-        operation->SetArguments(arguments);
-        operation->SetTools(tools);
-        operation->SetNonDestructive(true);
-        operation->Build();
+        const double vol_a = shape_volume(a->value);
+        const double vol_b = shape_volume(b->value);
+        auto volume_sane = [&](const TopoDS_Shape& res) -> bool {
+            if (res.IsNull() || !BRepCheck_Analyzer(res).IsValid()) return false;
+            const double vol = shape_volume(res);
+            if (!std::isfinite(vol)) return false;
+            const double tol = 1e-2 * std::max({vol_a, vol_b, 1.0});
+            if (mode == 0) {
+                return vol + tol >= std::max(vol_a, vol_b) && vol <= vol_a + vol_b + tol;
+            }
+            if (mode == 1) {
+                return vol <= vol_a + tol;
+            }
+            return vol <= std::min(vol_a, vol_b) + tol;
+        };
+        auto run = [&](const TopoDS_Shape& left, const TopoDS_Shape& right)
+            -> std::unique_ptr<BRepAlgoAPI_BooleanOperation> {
+            std::unique_ptr<BRepAlgoAPI_BooleanOperation> op;
+            if (mode == 0) {
+                op = std::make_unique<BRepAlgoAPI_Fuse>();
+            } else if (mode == 1) {
+                op = std::make_unique<BRepAlgoAPI_Cut>();
+            } else {
+                op = std::make_unique<BRepAlgoAPI_Common>();
+            }
+            TopTools_ListOfShape arguments;
+            TopTools_ListOfShape tools;
+            arguments.Append(left);
+            tools.Append(right);
+            op->SetArguments(arguments);
+            op->SetTools(tools);
+            op->SetNonDestructive(true);
+            op->Build();
+            return op;
+        };
+        TopoDS_Shape left = sanitize_tolerances(a->value);
+        TopoDS_Shape right = sanitize_tolerances(b->value);
+        auto operation = run(left, right);
         if (!operation->IsDone()) {
             throw std::runtime_error("Falha na operação booleana.");
         }
+        if (!volume_sane(operation->Shape())) {
+            throw std::runtime_error(
+                "A operação booleana produziu uma geometria inconsistente.");
+        }
         shape.value = operation->Shape();
-        shape.origins = history(*operation, shape.value, {&a->value, &b->value});
+        shape.origins = history(*operation, shape.value, {&left, &right});
     });
 }
 
@@ -680,7 +742,12 @@ Shape* nator_repair_body(const Shape* body) noexcept {
                    1e-3 * std::max(std::abs(original_volume), 1.);
         };
 
-        TopoDS_Shape current = body->value;
+        TopoDS_Shape current = sanitize_tolerances(body->value);
+        const auto current_base_faces = map_of(current, TopAbs_FACE);
+        const bool sanitized = current_base_faces.Extent() == original_faces.Extent();
+        if (!sanitized) {
+            current = body->value;
+        }
         Handle(ShapeBuild_ReShape) pre_context;
         {
             ShapeFix_Shape fix(current);
@@ -740,8 +807,10 @@ Shape* nator_repair_body(const Shape* body) noexcept {
             table.mark_all(mapped, kind, 0, index);
         };
         for (int i = 1; i <= original_faces.Extent(); ++i) {
+            const TopoDS_Shape& base_face =
+                sanitized ? current_base_faces(i) : original_faces(i);
             const TopoDS_Shape after_pre =
-                pre_context.IsNull() ? original_faces(i) : pre_context->Apply(original_faces(i));
+                pre_context.IsNull() ? base_face : pre_context->Apply(base_face);
             mark_final(after_pre, Same, i - 1);
             if (!unify_history.IsNull()) {
                 for (TopExp_Explorer exp(after_pre, TopAbs_FACE); exp.More(); exp.Next()) {
@@ -1445,7 +1514,9 @@ Shape* nator_extrude_face(const Shape* body, std::size_t index, double from, dou
 // com volume positivo usada nas operações que publicam um corpo no documento.
 bool nator_common_volume(const Shape* left, const Shape* right, double* output) noexcept {
     return guarded([&] {
-        BRepAlgoAPI_Common common(left->value, right->value);
+        const TopoDS_Shape a = sanitize_tolerances(left->value);
+        const TopoDS_Shape b = sanitize_tolerances(right->value);
+        BRepAlgoAPI_Common common(a, b);
         if (!common.IsDone()) throw std::runtime_error("Falha ao consultar a interseção dos sólidos.");
         GProp_GProps properties;
         BRepGProp::VolumeProperties(common.Shape(), properties, 1e-10);

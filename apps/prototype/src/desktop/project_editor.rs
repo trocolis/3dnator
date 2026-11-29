@@ -505,16 +505,6 @@ enum Outcome {
         path: PathBuf,
         close_after: bool,
     },
-    Scene {
-        key: SceneKey,
-        bounds: nator_geometry::Bounds,
-        mesh: Option<Mesh>,
-        prepared: Option<PreparedMesh>,
-    },
-    Recovered {
-        tab: u64,
-        state: u64,
-    },
     Exported,
     /// Exportação concluída com um aviso para o usuário.
     ExportedWith(String),
@@ -567,6 +557,22 @@ struct Worker {
     recovery: Option<(u64, u64)>,
 }
 
+/// Cena pronta produzida em thread dedicada, sem bloquear `busy()` nem novos comandos.
+struct SceneReady {
+    key: SceneKey,
+    bounds: nator_geometry::Bounds,
+    mesh: Option<Mesh>,
+    prepared: Option<PreparedMesh>,
+}
+
+/// Gravação de recuperação em thread dedicada: nunca bloqueia `busy()` nem a interface.
+struct RecoveryWorker {
+    tab: u64,
+    state: u64,
+    path: PathBuf,
+    receiver: Receiver<Result<(), String>>,
+}
+
 pub struct Editor {
     gpu: egui_wgpu::RenderState,
     viewport: Viewport,
@@ -575,6 +581,8 @@ pub struct Editor {
     active: usize,
     next_tab: u64,
     worker: Option<Worker>,
+    scene_worker: Option<Receiver<Result<SceneReady, String>>>,
+    recovery_worker: Option<RecoveryWorker>,
     status: notifications::Status,
     scene: Option<Mesh>,
     rendered: Option<SceneKey>,
@@ -829,6 +837,8 @@ impl Editor {
             active: 0,
             next_tab: 2,
             worker: None,
+            scene_worker: None,
+            recovery_worker: None,
             status: notifications::Status::default(),
             scene: None,
             rendered: None,
@@ -1374,28 +1384,6 @@ impl Editor {
                     self.close_tab(tab);
                 }
             }
-            Ok(Outcome::Scene {
-                key,
-                bounds,
-                mesh,
-                prepared,
-            }) => {
-                // `requested` representa trabalho em voo, não uma cena em cache.
-                // Depois de exibir uma prévia, cancelar volta à mesma chave da cena
-                // original; uma chave concluída aqui bloquearia essa restauração.
-                if self.requested == Some(key) {
-                    self.requested = None;
-                }
-                if self.scene_key() == key {
-                    self.show_scene(key, bounds, mesh, prepared);
-                }
-            }
-            Ok(Outcome::Recovered { tab, state }) => {
-                if let Some(target) = self.find_tab(tab) {
-                    target.recovery_state = Some(state);
-                }
-                self.status.set(text(T::RecoverySaved));
-            }
             Ok(Outcome::Exported) => self.status.set(text(T::Exported)),
             Ok(Outcome::ExportedWith(message)) => self.status.set(message),
             Ok(Outcome::ExportSummary {
@@ -1668,7 +1656,37 @@ impl Editor {
             preview: self.preview.shown,
         }
     }
+    fn collect_scene(&mut self) {
+        let Some(result) =
+            self.scene_worker
+                .as_ref()
+                .and_then(|receiver| match receiver.try_recv() {
+                    Ok(value) => Some(value),
+                    Err(mpsc::TryRecvError::Disconnected) => Some(Err(text(T::Failed).into())),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                })
+        else {
+            return;
+        };
+        self.scene_worker = None;
+        match result {
+            Ok(ready) => {
+                if self.requested == Some(ready.key) {
+                    self.requested = None;
+                }
+                if self.scene_key() == ready.key {
+                    self.show_scene(ready.key, ready.bounds, ready.mesh, ready.prepared);
+                }
+            }
+            Err(error) => {
+                self.requested = None;
+                self.status.error(error);
+            }
+        }
+    }
+
     fn ensure_scene(&mut self, context: &egui::Context) {
+        self.collect_scene();
         let key = self.scene_key();
         if self.rendered == Some(key) || self.requested == Some(key) || self.busy() {
             return;
@@ -1676,23 +1694,37 @@ impl Editor {
         self.requested = Some(key);
         let document = self.current().session.document().clone();
         let view = self.current().view.clone();
-        self.start(context, None, move || {
-            let scene = prepare_scene(&document, &view, key.active)?;
-            let (mesh, prepared) = match scene {
-                Some((mesh, prepared)) => (Some(mesh), Some(prepared)),
-                None => (None, None),
-            };
-            let bounds = mesh
-                .as_ref()
-                .map(Mesh::bounds)
-                .unwrap_or_else(|| sketch_scene::document_bounds(&document, &view));
-            Ok(Outcome::Scene {
-                key,
-                bounds,
-                mesh,
-                prepared,
-            })
-        });
+        let (sender, receiver) = mpsc::channel();
+        let repaint = context.clone();
+        match std::thread::Builder::new()
+            .name("scene-worker".into())
+            .spawn(move || {
+                let result = (|| {
+                    let scene = prepare_scene(&document, &view, key.active)?;
+                    let (mesh, prepared) = match scene {
+                        Some((mesh, prepared)) => (Some(mesh), Some(prepared)),
+                        None => (None, None),
+                    };
+                    let bounds = mesh
+                        .as_ref()
+                        .map(Mesh::bounds)
+                        .unwrap_or_else(|| sketch_scene::document_bounds(&document, &view));
+                    Ok(SceneReady {
+                        key,
+                        bounds,
+                        mesh,
+                        prepared,
+                    })
+                })();
+                let _ = sender.send(result);
+                repaint.request_repaint();
+            }) {
+            Ok(_) => self.scene_worker = Some(receiver),
+            Err(error) => {
+                self.requested = None;
+                self.status.error(error.to_string());
+            }
+        }
     }
     /// Importa um modelo para `destination` (peça em construção) ou, sem destino, como
     /// peça nova. O filtro do diálogo segue a origem escolhida.
@@ -1955,8 +1987,49 @@ impl Editor {
             }
         });
     }
+    fn collect_recovery(&mut self) {
+        let Some(result) =
+            self.recovery_worker
+                .as_ref()
+                .and_then(|w| match w.receiver.try_recv() {
+                    Ok(value) => Some(value),
+                    Err(mpsc::TryRecvError::Disconnected) => Some(Err(text(T::Failed).into())),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                })
+        else {
+            return;
+        };
+        let Some(finished) = self.recovery_worker.take() else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                if let Some(tab) = self.find_tab(finished.tab) {
+                    if tab.session.is_dirty() {
+                        tab.recovery_state = Some(finished.state);
+                        if !self.busy() {
+                            self.status.set(text(T::RecoverySaved));
+                        }
+                    } else {
+                        // A aba foi salva enquanto a recuperação gravava: remove o temporário.
+                        let _ = nator_project_io::remove_recovery(&finished.path);
+                    }
+                } else {
+                    let _ = nator_project_io::remove_recovery(&finished.path);
+                }
+            }
+            Err(_) => {
+                // Evita repetir em loop em caso de erro de disco; próxima edição tenta de novo.
+                if let Some(tab) = self.find_tab(finished.tab) {
+                    tab.recovery_state = Some(finished.state);
+                }
+            }
+        }
+    }
+
     fn maybe_recover(&mut self, context: &egui::Context) {
-        if self.busy() {
+        self.collect_recovery();
+        if self.recovery_worker.is_some() || self.busy() {
             return;
         }
         let pending = self
@@ -1966,19 +2039,36 @@ impl Editor {
         let Some(tab) = pending else {
             return;
         };
+        const RECOVERY_DEBOUNCE: Duration = Duration::from_secs(15);
         let elapsed = tab.changed_at.elapsed();
-        if elapsed < Duration::from_secs(2) {
-            context.request_repaint_after(Duration::from_secs(2) - elapsed);
+        if elapsed < RECOVERY_DEBOUNCE {
+            context.request_repaint_after(RECOVERY_DEBOUNCE - elapsed);
             return;
         }
         let id = tab.id;
         let state = tab.session.state();
         let path = tab.recovery_path.clone();
+        let worker_path = path.clone();
         let document = tab.session.document().clone();
-        self.start(context, Some((id, state)), move || {
-            nator_project_io::write_recovery(&path, &document).map_err(|e| e.to_string())?;
-            Ok(Outcome::Recovered { tab: id, state })
-        });
+        let (sender, receiver) = mpsc::channel();
+        let repaint = context.clone();
+        if std::thread::Builder::new()
+            .name("project-recovery".into())
+            .spawn(move || {
+                let result = nator_project_io::write_recovery(&worker_path, &document)
+                    .map_err(|e| e.to_string());
+                let _ = sender.send(result);
+                repaint.request_repaint();
+            })
+            .is_ok()
+        {
+            self.recovery_worker = Some(RecoveryWorker {
+                tab: id,
+                state,
+                path,
+                receiver,
+            });
+        }
     }
     fn close_tab(&mut self, id: u64) {
         let previous_active = self.current().id;

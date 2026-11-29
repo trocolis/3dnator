@@ -165,11 +165,11 @@ Mede abertura de projeto, preparação da cena, envio à GPU, tempo de quadro em
 
 ## OCCT e STEP
 
-O SDK OCCT continua opcional e externo. A ponte usa CMake e bibliotecas compartilhadas OCCT 7.x (alvo 7.6 a 7.9), com API Rust própria. Configure `OpenCASCADE_DIR` para a pasta de `OpenCASCADEConfig.cmake`, ou `CMAKE_PREFIX_PATH` para o prefixo de instalação, além do caminho de bibliotecas do sistema. No Windows, a pasta dos DLLs precisa estar no PATH.
+O SDK OCCT continua opcional e externo. A ponte usa CMake e bibliotecas compartilhadas OCCT 7.x ou 8.x (alvo 7.6 a 8.0), com API Rust própria. Configure `OpenCASCADE_DIR` para a pasta de `OpenCASCADEConfig.cmake`, ou `CMAKE_PREFIX_PATH` para o prefixo de instalação, além do caminho de bibliotecas do sistema. No Windows, a pasta dos DLLs precisa estar no PATH.
 
-A ponte foi compilada e validada no Linux com OCCT 7.9.3 (pacote `opencascade` do Arch). Em Arch Linux, `sudo pacman -S opencascade` instala um SDK compatível. Sem acesso de administrador, o pacote oficial pode ser extraído em uma pasta local e indicado por `OpenCASCADE_DIR` (`<prefixo>/usr/lib/cmake/opencascade`) e `LD_LIBRARY_PATH` (`<prefixo>/usr/lib`), desde que as dependências do pacote já estejam instaladas no sistema.
+A ponte foi compilada e validada no Linux com OCCT 8.0.2 (SDK compilado a partir da tag oficial `V8_0_2`) e com OCCT 7.9.3 (pacote `opencascade` do Arch). Em Arch Linux, `sudo pacman -S opencascade` instala um SDK compatível. Sem acesso de administrador, o pacote oficial ou um build local pode ser instalado em uma pasta local e indicado por `OpenCASCADE_DIR` (`<prefixo>/lib/cmake/opencascade`) e `LD_LIBRARY_PATH` (`<prefixo>/lib`), desde que as dependências do pacote já estejam instaladas no sistema.
 
-A receita prevista para Ubuntu 24.04 usa `cmake`, `libocct-data-exchange-dev` e `libocct-modeling-algorithms-dev` (OCCT 7.6). O workflow Windows usa conda-forge com `occt>=7.8,<8`, CMake e MSVC. A geração da pré-release `0.3.0-alpha.1` aprovou testes e ensaios CLI nas duas plataformas, além do pacote Flatpak no runtime e da instalação silenciosa do EXE. Evidências e limites em [VALIDATION.md](VALIDATION.md). A interação em janela nativa Windows permanece pendente.
+A receita prevista para Ubuntu 24.04 usa `cmake`, `libocct-data-exchange-dev` e `libocct-modeling-algorithms-dev` (OCCT 7.6). O workflow Windows usa conda-forge com `occt>=7.8,<9`, CMake e MSVC. A geração da pré-release `0.3.0-alpha.1` aprovou testes e ensaios CLI nas duas plataformas, além do pacote Flatpak no runtime e da instalação silenciosa do EXE. Evidências e limites em [VALIDATION.md](VALIDATION.md). A interação em janela nativa Windows permanece pendente.
 
 ```sh
 cargo run -p nator-prototype --no-default-features --features occt --locked -- --validate validation-output/occt-run-001

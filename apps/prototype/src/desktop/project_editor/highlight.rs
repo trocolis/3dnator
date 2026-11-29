@@ -86,62 +86,85 @@ type Creases = Vec<([Point3; 2], Point3)>;
 /// Dados derivados por geometria, reaproveitados enquanto o `MeshAsset` for o mesmo.
 #[derive(Default)]
 pub(super) struct Cache {
-    creases: HashMap<usize, Arc<Creases>>,
-    adjacency: HashMap<usize, Arc<Adjacency>>,
+    stamp: u64,
+    creases: HashMap<usize, (u64, Arc<Creases>)>,
+    adjacency: HashMap<usize, (u64, Arc<Adjacency>)>,
     pub(super) native_edges: native_edges::NativeEdges,
 }
 impl Cache {
     fn key(body: &Body) -> usize {
         Arc::as_ptr(&body.geometry) as usize
     }
+    fn next_stamp(&mut self) -> u64 {
+        self.stamp = self.stamp.wrapping_add(1);
+        self.stamp
+    }
+    fn trim_map<T>(map: &mut HashMap<usize, (u64, T)>, max: usize) {
+        if map.len() <= max {
+            return;
+        }
+        let mut stamps: Vec<u64> = map.values().map(|(s, _)| *s).collect();
+        let target = max / 2;
+        let index = stamps.len().saturating_sub(target);
+        let cutoff = *stamps.select_nth_unstable(index).1;
+        map.retain(|_, (s, _)| *s >= cutoff);
+    }
     fn trim(&mut self) {
-        // Geometrias antigas saem quando o documento muda bastante.
-        if self.creases.len() > 256 {
-            self.creases.clear();
-        }
-        if self.adjacency.len() > 64 {
-            self.adjacency.clear();
-        }
+        // Mantém as entradas usadas mais recentemente em montagens grandes, sem limpar tudo.
+        Self::trim_map(&mut self.creases, 2048);
+        Self::trim_map(&mut self.adjacency, 256);
     }
     /// Arestas vivas do corpo, com a normal do triângulo que as marca.
     fn creases(&mut self, body: &Body) -> Arc<Creases> {
+        let key = Self::key(body);
+        let stamp = self.next_stamp();
+        if let Some((last, cached)) = self.creases.get_mut(&key) {
+            *last = stamp;
+            return Arc::clone(cached);
+        }
         self.trim();
-        Arc::clone(self.creases.entry(Self::key(body)).or_insert_with(|| {
-            let mesh = body.geometry.mesh();
-            let mut out = Vec::new();
-            for (triangle, mask) in mesh.triangles().iter().zip(body.geometry.creases()) {
-                let points = mesh.triangle_points(*triangle);
-                let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
-                for k in 0..3 {
-                    // Bit k: aresta oposta ao canto k (ver `Mesh::edge_analysis`).
-                    if mask & (1 << k) != 0 {
-                        out.push(([points[(k + 1) % 3], points[(k + 2) % 3]], normal));
-                    }
+        let mesh = body.geometry.mesh();
+        let mut out = Vec::new();
+        for (triangle, mask) in mesh.triangles().iter().zip(body.geometry.creases()) {
+            let points = mesh.triangle_points(*triangle);
+            let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
+            for k in 0..3 {
+                // Bit k: aresta oposta ao canto k (ver `Mesh::edge_analysis`).
+                if mask & (1 << k) != 0 {
+                    out.push(([points[(k + 1) % 3], points[(k + 2) % 3]], normal));
                 }
             }
-            Arc::new(out)
-        }))
+        }
+        let value = Arc::new(out);
+        self.creases.insert(key, (stamp, Arc::clone(&value)));
+        value
     }
     fn adjacency(&mut self, body: &Body) -> Arc<Adjacency> {
+        let key = Self::key(body);
+        let stamp = self.next_stamp();
+        if let Some((last, cached)) = self.adjacency.get_mut(&key) {
+            *last = stamp;
+            return Arc::clone(cached);
+        }
         self.trim();
-        Arc::clone(self.adjacency.entry(Self::key(body)).or_insert_with(|| {
-            let mut edges: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
-            for (index, t) in body.geometry.mesh().triangles().iter().enumerate() {
-                for k in 0..3 {
-                    let (a, b) = (t[k], t[(k + 1) % 3]);
-                    edges.entry((a.min(b), a.max(b))).or_default().push(index);
-                }
+        let mut edges: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+        for (index, t) in body.geometry.mesh().triangles().iter().enumerate() {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                edges.entry((a.min(b), a.max(b))).or_default().push(index);
             }
-            Arc::new(
-                edges
-                    .into_iter()
-                    .filter_map(|((a, b), list)| match list.as_slice() {
-                        [first, second] => Some((a, b, *first, *second)),
-                        _ => None,
-                    })
-                    .collect(),
-            )
-        }))
+        }
+        let value = Arc::new(
+            edges
+                .into_iter()
+                .filter_map(|((a, b), list)| match list.as_slice() {
+                    [first, second] => Some((a, b, *first, *second)),
+                    _ => None,
+                })
+                .collect(),
+        );
+        self.adjacency.insert(key, (stamp, Arc::clone(&value)));
+        value
     }
 }
 

@@ -38,17 +38,18 @@ estados da interface sem servidor gráfico, veja `--render-ui-scenario` em `--he
 
 ## OCCT
 
-A feature `occt` compila `crates/kernel/native/bridge.cpp` via CMake e vincula OCCT 7.6–7.9. Configure
-`OpenCASCADE_DIR` (pasta com `OpenCASCADEConfig.cmake`) ou `CMAKE_PREFIX_PATH`; no Linux deixe as
-bibliotecas em `LD_LIBRARY_PATH`, no Windows as DLLs no `PATH`. Compilação cruzada é rejeitada.
+A feature `occt` compila `crates/kernel/native/bridge.cpp` via CMake e vincula OCCT 7.6–7.9 ou
+8.0.x. Configure `OpenCASCADE_DIR` (pasta com `OpenCASCADEConfig.cmake`) ou `CMAKE_PREFIX_PATH`;
+no Linux deixe as bibliotecas em `LD_LIBRARY_PATH`, no Windows as DLLs no `PATH`. Compilação
+cruzada é rejeitada.
 
-Nesta máquina existe um SDK extraído em `target/claude-occt-sdk/root/usr`. Use um
-`CARGO_TARGET_DIR` separado para não invalidar o cache dos builds sem OCCT; um `cargo clean` no
-target padrão apaga o SDK.
+Nesta máquina existe um SDK OCCT 8.0.2 compilado em `target/occt-8.0.2-sdk` (além do 7.9.3 em
+`target/claude-occt-sdk/root/usr`). Use um `CARGO_TARGET_DIR` separado para não invalidar o cache
+dos builds sem OCCT; um `cargo clean` no target padrão apaga o SDK.
 
 ```sh
-SDK=$PWD/target/claude-occt-sdk/root/usr
-export OpenCASCADE_DIR=$SDK/lib/cmake/opencascade LD_LIBRARY_PATH=$SDK/lib CARGO_TARGET_DIR=$PWD/target/claude-occt
+SDK=$PWD/target/occt-8.0.2-sdk
+export OpenCASCADE_DIR=$SDK/lib/cmake/opencascade LD_LIBRARY_PATH=$SDK/lib CARGO_TARGET_DIR=$PWD/target/occt-8.0.2
 cargo clippy --workspace --all-targets --features occt --locked -- -D warnings
 cargo test --workspace --features occt --locked
 cargo run -p nator-prototype --features occt --locked -- --validate target/check/occt

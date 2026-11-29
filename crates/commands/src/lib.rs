@@ -412,7 +412,7 @@ fn resolve_part_sketches(part: &mut nator_document::Part) -> Result<(), Document
 /// Contexto de aplicação de um comando: recálculos pendentes e corpos STEP aceitos
 /// sem passar no BRepCheck, que a interface informa depois de publicar a edição.
 struct Rebuilds {
-    deferred: Option<Vec<PartId>>,
+    deferred: Option<Vec<(PartId, features::RebuildScope)>>,
     unverified: Vec<String>,
 }
 impl Rebuilds {
@@ -429,17 +429,51 @@ impl Rebuilds {
         }
     }
     fn request(&mut self, doc: &mut Document, part: PartId) -> Result<(), CommandError> {
+        self.request_scoped(doc, part, features::RebuildScope::full())
+    }
+    fn request_scoped(
+        &mut self,
+        doc: &mut Document,
+        part: PartId,
+        scope: features::RebuildScope,
+    ) -> Result<(), CommandError> {
         match &mut self.deferred {
             Some(parts) => {
-                if !parts.contains(&part) {
-                    parts.push(part);
+                if let Some((_, existing)) = parts.iter_mut().find(|(id, _)| *id == part) {
+                    existing.merge(scope);
+                } else {
+                    parts.push((part, scope));
                 }
                 Ok(())
             }
-            None => features::rebuild(doc, part),
+            None => features::rebuild_scoped(doc, part, scope),
         }
     }
-    fn into_parts(self) -> Vec<PartId> {
+    fn request_body(
+        &mut self,
+        doc: &mut Document,
+        part: PartId,
+        body: BodyId,
+    ) -> Result<(), CommandError> {
+        self.request_scoped(doc, part, features::RebuildScope::from_body(body))
+    }
+    fn request_sketch(
+        &mut self,
+        doc: &mut Document,
+        part: PartId,
+        sketch: SketchId,
+    ) -> Result<(), CommandError> {
+        self.request_scoped(doc, part, features::RebuildScope::from_sketch(sketch))
+    }
+    fn request_from(
+        &mut self,
+        doc: &mut Document,
+        part: PartId,
+        position: usize,
+    ) -> Result<(), CommandError> {
+        self.request_scoped(doc, part, features::RebuildScope::from_position(position))
+    }
+    fn into_parts(self) -> Vec<(PartId, features::RebuildScope)> {
         self.deferred.unwrap_or_default()
     }
 }
@@ -702,7 +736,7 @@ impl Command {
                     doc.part(part)
                         .ok_or_else(|| DocumentError("Peça inexistente.".into()))?,
                 )?;
-                rebuilds.request(doc, part)?;
+                rebuilds.request_body(doc, part, output)?;
             }
             Self::RemoveFeature {
                 part,
@@ -726,7 +760,7 @@ impl Command {
                 // Suprimir não altera as operações que continuam ativas: nenhuma delas usa o
                 // resultado suprimido. Reativar exige reconstruir o que volta ao histórico.
                 if !suppressed {
-                    rebuilds.request(doc, part)?;
+                    rebuilds.request_body(doc, part, output)?;
                 }
             }
             Self::RenameFeature { part, output, name } => {
@@ -757,7 +791,7 @@ impl Command {
                 // Recuar o marcador não muda as operações anteriores a ele. Avançar traz de
                 // volta operações cuja geometria pode estar desatualizada.
                 if marker.unwrap_or(count) > previous {
-                    rebuilds.request(doc, part)?;
+                    rebuilds.request_from(doc, part, previous)?;
                 }
             }
             Self::ImportAsReference(command) => {
@@ -839,8 +873,8 @@ impl Command {
                     effect = command.apply(doc, &mut inner)?;
                 }
                 rebuilds.unverified.append(&mut inner.unverified);
-                for part in inner.into_parts() {
-                    rebuilds.request(doc, part)?;
+                for (part, scope) in inner.into_parts() {
+                    rebuilds.request_scoped(doc, part, scope)?;
                 }
                 return Ok(effect);
             }
@@ -1010,7 +1044,7 @@ impl Command {
                 if let Some(part) = doc.sketch_part(id)
                     && doc.sketch_drives_geometry(id)
                 {
-                    rebuilds.request(doc, part)?;
+                    rebuilds.request_sketch(doc, part, id)?;
                 }
             }
             Self::ImportMesh {
@@ -1066,7 +1100,7 @@ impl Command {
                     .any(|f| f.operation.references().contains(&id))
                 {
                     let part_id = part.id;
-                    rebuilds.request(doc, part_id)?;
+                    rebuilds.request_body(doc, part_id, id)?;
                 }
             }
             Self::MoveInstance { id, placement } => doc.move_instance(id, placement)?,
@@ -1561,14 +1595,76 @@ impl Session {
             state: self.state,
             label,
         });
-        if self.undo.len() > 100 {
-            self.undo.pop_front();
-        }
+        self.trim_undo();
         self.redo.clear();
         self.state = self.next_state;
         self.next_state = next_state;
         self.revision = next_revision;
         Ok(effect)
+    }
+
+    /// Mantém o histórico dentro de 100 passos e de um orçamento de 512 MiB de geometria
+    /// exclusiva (B-reps e malhas não compartilhados com o documento atual), preservando
+    /// sempre pelo menos 5 passos de desfazer.
+    fn trim_undo(&mut self) {
+        const MAX_UNDO_STEPS: usize = 100;
+        const MIN_UNDO_STEPS: usize = 5;
+        const MAX_UNDO_BYTES: usize = 512 * 1024 * 1024;
+        while self.undo.len() > MAX_UNDO_STEPS {
+            self.undo.pop_front();
+        }
+        if self.undo.len() <= MIN_UNDO_STEPS {
+            return;
+        }
+        let mut seen = std::collections::HashSet::<usize>::new();
+        let mut mark_doc = |doc: &Document, count: bool| -> usize {
+            let mut bytes = 0usize;
+            for part in doc.parts() {
+                for body in &part.bodies {
+                    let mesh_ptr = Arc::as_ptr(&body.geometry) as usize;
+                    if seen.insert(mesh_ptr) && count {
+                        let mesh = body.geometry.mesh();
+                        bytes = bytes.saturating_add(
+                            mesh.vertices().len() * 24 + mesh.triangles().len() * 12,
+                        );
+                    }
+                    if let Some(brep) = &body.brep {
+                        let brep_ptr = Arc::as_ptr(brep) as usize;
+                        if seen.insert(brep_ptr) && count {
+                            bytes = bytes.saturating_add(brep.len());
+                        }
+                    }
+                }
+            }
+            for appearance in doc.appearances() {
+                if let Some(geometry) = &appearance.geometry {
+                    let ptr = Arc::as_ptr(geometry) as usize;
+                    if seen.insert(ptr) && count {
+                        let mesh = geometry.mesh();
+                        bytes = bytes.saturating_add(
+                            mesh.vertices().len() * 24 + mesh.triangles().len() * 12,
+                        );
+                    }
+                }
+            }
+            bytes
+        };
+        // Ponteiros vivos no documento atual não acrescentam memória extra ao histórico.
+        let _ = mark_doc(&self.document, false);
+        let mut retained_bytes = 0usize;
+        let mut keep = 0usize;
+        for snapshot in self.undo.iter().rev() {
+            retained_bytes = retained_bytes.saturating_add(mark_doc(&snapshot.document, true));
+            if keep < MIN_UNDO_STEPS || retained_bytes <= MAX_UNDO_BYTES {
+                keep += 1;
+            } else {
+                break;
+            }
+        }
+        let drop_count = self.undo.len().saturating_sub(keep);
+        for _ in 0..drop_count {
+            self.undo.pop_front();
+        }
     }
     pub fn undo(&mut self) -> bool {
         let Some(next_revision) = self.revision.checked_add(1) else {

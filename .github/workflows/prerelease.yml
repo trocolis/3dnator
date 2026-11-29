@@ -78,8 +78,8 @@ jobs:
           miniforge-version: latest
           activate-environment: nator
           python-version: '3.12'
-      - name: Preparar SDK OCCT 7.x
-        run: conda install -y -c conda-forge 'occt>=7.8,<8' cmake
+      - name: Preparar SDK OCCT
+        run: conda install -y -c conda-forge 'occt>=7.8,<9' cmake
       - name: Validar e compilar
         run: |
           export CMAKE_PREFIX_PATH="$CONDA_PREFIX/Library"

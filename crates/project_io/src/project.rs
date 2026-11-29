@@ -1015,9 +1015,15 @@ fn write_archive(path: &Path, document: &Document, recovery: bool) -> Result<(),
     }
     {
         let mut archive = ZipWriter::new(temporary.as_file_mut());
-        let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .compression_level(Some(3));
+        // Arquivos de recuperação priorizam velocidade para não concorrer com a edição;
+        // projetos salvos mantêm compressão Deflate para economizar espaço em disco.
+        let options = if recovery {
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored)
+        } else {
+            SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .compression_level(Some(3))
+        };
         archive
             .start_file("manifest.json", options)
             .map_err(error)?;

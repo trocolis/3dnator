@@ -1,5 +1,16 @@
 # Histórico de mudanças
 
+## 0.65.0 — 29/11/2026
+
+- Núcleo OCCT: suporte atualizado e validado para **OCCT 8.0.2** (`V8_0_2`, C++17), mantendo compatibilidade com OCCT 7.6–7.9 (`crates/kernel/native/CMakeLists.txt` e workflows).
+- Operações booleanas e Reparar corpo: sólidos com vértices ou arestas de tolerância inflada (> 0,01 mm, comuns em STEP importados) agora têm suas tolerâncias saneadas (`ShapeFix_ShapeTolerance::LimitTolerance`) em uma cópia validada antes de `BRepAlgoAPI_Fuse`/`Cut`/`Common` e em `nator_repair_body`, evitando que o OCCT acuse auto-interseção falsa (`BOPAlgo_AlertAcquiredSelfIntersection`) e descarte silenciosamente um dos corpos. Adicionada também verificação de consistência de volume ao resultado booleano.
+- Desempenho em montagens grandes:
+  - A recuperação automática (`write_recovery`) passou a gravar sem compressão Deflate (`Stored`), com debounce de 15 s e em thread dedicada (`RecoveryWorker`), sem acionar `busy()` nem travar comandos ou a interface.
+  - A reconstrução de cena 3D (`ensure_scene`) passou a rodar em thread própria (`scene_worker`) sem bloquear novos comandos.
+  - O histórico de desfazer (`Session::trim_undo`) passou a respeitar um orçamento de memória de 512 MiB para geometria exclusiva (B-reps e malhas não compartilhados com o documento atual), mantendo sempre pelo menos 5 passos de desfazer e evitando acúmulo excessivo de RAM em sessões longas.
+  - Reconstrução paramétrica incremental (`features::rebuild_scoped`): editar uma operação, reativar, avançar o marcador do histórico, mover um corpo ou editar um rascunho reconstrói apenas as operações atingidas e suas dependentes transitivas, preservando os `Arc`s intactos das operações anteriores.
+  - O cache de realce (`highlight::Cache`) teve o teto ampliado (2.048 corpos para arestas vivas e 256 para adjacência) com descarte LRU parcial em vez de limpeza total.
+
 ## 0.64.0 — 20/11/2026
 
 - Montagens grandes e importação STEP: corrigida a validação de aparências (`validate_appearances`), que somava todos os corpos do projeto (inclusive sem pintura e ocultos do histórico paramétrico) contra o limite de 2 milhões de triângulos, impedindo importar novos componentes STEP em montagens grandes. O limite da cena ativa passa a ser 8 milhões de triângulos (`MAX_SCENE_TRIANGLES`) e o limite total do projeto incluindo corpos ocultos do histórico passa a ser 16 milhões (`MAX_PROJECT_TRIANGLES`); a validação de aparências passa a contar apenas geometrias de aparência.

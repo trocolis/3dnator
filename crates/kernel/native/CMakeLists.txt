@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(nator_occt LANGUAGES CXX)
 
-# A ponte usa a API OCCT 7.x. A migração para 8.x precisa de validação própria.
+# A ponte suporta OCCT 7.6–7.9 e 8.0.x (C++17).
 # O OpenCASCADEConfig.cmake inclui os alvos na ordem pedida e verifica dependências a cada
 # inclusão: Visualization precisa vir antes de ApplicationFramework e DataExchange.
 find_package(OpenCASCADE REQUIRED COMPONENTS FoundationClasses ModelingData ModelingAlgorithms Visualization ApplicationFramework DataExchange)
-if(DEFINED OpenCASCADE_MAJOR_VERSION AND NOT OpenCASCADE_MAJOR_VERSION EQUAL 7)
-  message(FATAL_ERROR "Este protótipo requer OCCT 7.x (alvo: 7.6 a 7.9).")
+if(DEFINED OpenCASCADE_MAJOR_VERSION AND NOT (OpenCASCADE_MAJOR_VERSION EQUAL 7 OR OpenCASCADE_MAJOR_VERSION EQUAL 8))
+  message(FATAL_ERROR "Este protótipo requer OCCT 7.x ou 8.x (alvo: 7.6 a 8.0).")
 endif()
 
 add_library(nator_occt STATIC bridge.cpp)

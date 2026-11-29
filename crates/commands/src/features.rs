@@ -192,8 +192,58 @@ pub(super) struct Built {
 /// Recalcula na ordem as operações ativas da peça. Operações suprimidas, dependentes de uma
 /// suprimida ou posteriores ao marcador do histórico mantêm a última geometria, oculta. Uma
 /// falha interrompe o recálculo identificando a operação; como os comandos operam sobre uma
-/// cópia candidata, o documento anterior é preservado.
-pub(super) fn rebuild(doc: &mut Document, part: PartId) -> Result<(), super::CommandError> {
+/// Escopo de reconstrução de uma peça: completo ou incremental a partir de corpos,
+/// rascunhos ou posição no histórico. Operações anteriores que não dependem do que mudou
+/// preservam seus `Arc`s de malha e B-rep sem recálculo nem alocação extra.
+#[derive(Debug, Clone, Default)]
+pub(super) struct RebuildScope {
+    pub full: bool,
+    pub from_position: Option<usize>,
+    pub dirty_bodies: std::collections::HashSet<BodyId>,
+    pub dirty_sketches: std::collections::HashSet<nator_document::SketchId>,
+}
+
+impl RebuildScope {
+    pub(super) fn full() -> Self {
+        Self {
+            full: true,
+            ..Self::default()
+        }
+    }
+    pub(super) fn from_body(body: BodyId) -> Self {
+        let mut scope = Self::default();
+        scope.dirty_bodies.insert(body);
+        scope
+    }
+    pub(super) fn from_sketch(sketch: nator_document::SketchId) -> Self {
+        let mut scope = Self::default();
+        scope.dirty_sketches.insert(sketch);
+        scope
+    }
+    pub(super) fn from_position(position: usize) -> Self {
+        Self {
+            from_position: Some(position),
+            ..Self::default()
+        }
+    }
+    pub(super) fn merge(&mut self, other: Self) {
+        self.full |= other.full;
+        self.from_position = match (self.from_position, other.from_position) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.dirty_bodies.extend(other.dirty_bodies);
+        self.dirty_sketches.extend(other.dirty_sketches);
+    }
+}
+
+/// Reconstrói apenas as operações atingidas pelo `scope` e suas dependentes transitivas;
+/// com falha, como o comando trabalha numa cópia candidata, o documento anterior é preservado.
+pub(super) fn rebuild_scoped(
+    doc: &mut Document,
+    part: PartId,
+    mut scope: RebuildScope,
+) -> Result<(), super::CommandError> {
     let piece = doc
         .part(part)
         .ok_or_else(|| DocumentError("Peça inexistente.".into()))?;
@@ -208,6 +258,22 @@ pub(super) fn rebuild(doc: &mut Document, part: PartId) -> Result<(), super::Com
             .and_then(|p| p.features.get(position))
             .ok_or_else(|| DocumentError("Operação inexistente.".into()))?
             .clone();
+        let needs_rebuild = scope.full
+            || scope.from_position.is_some_and(|start| position >= start)
+            || scope.dirty_bodies.contains(&feature.output)
+            || feature
+                .operation
+                .references()
+                .iter()
+                .any(|body| scope.dirty_bodies.contains(body))
+            || scope
+                .dirty_sketches
+                .iter()
+                .any(|sketch| feature.operation.uses_sketch(*sketch))
+            || doc.body(feature.output).is_none_or(|b| b.brep.is_none());
+        if !needs_rebuild {
+            continue;
+        }
         let built = construct(doc, part, feature.output, &feature.operation).map_err(|e| {
             let dependents = doc
                 .part(part)
@@ -241,6 +307,7 @@ pub(super) fn rebuild(doc: &mut Document, part: PartId) -> Result<(), super::Com
         if let Some(bytes) = bytes {
             retarget(doc, part, feature.output, &bytes, &names);
         }
+        scope.dirty_bodies.insert(feature.output);
     }
     separate(doc, part)?;
     crate::appearance::rebuild(doc, part)?;
