@@ -7,3 +7,7 @@
 .DS_Store
 AJUSTES.md
 __pycache__/
+
+# Arquivos locais de teste e configuração de ferramentas
+/teste.3dnator
+/opencode.json
