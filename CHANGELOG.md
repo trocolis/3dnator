@@ -1,5 +1,9 @@
 # Histórico de mudanças
 
+## 0.66.0 — 29/11/2026
+
+- Área de visualização: novo indicador de orientação dos eixos X (vermelho), Y (verde) e Z (azul) no canto inferior direito, oposto à árvore. Acompanha a câmera, pinta os eixos mais próximos do observador por cima e atenua os voltados para trás; não captura o mouse e fica sob painéis e menus.
+
 ## 0.65.0 — 29/11/2026
 
 - Núcleo OCCT: suporte atualizado e validado para **OCCT 8.0.2** (`V8_0_2`, C++17), mantendo compatibilidade com OCCT 7.6–7.9 (`crates/kernel/native/CMakeLists.txt` e workflows).

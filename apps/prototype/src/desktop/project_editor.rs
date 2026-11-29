@@ -1,5 +1,6 @@
 mod activity_timeline;
 mod assembly_tools;
+mod axis_indicator;
 mod browser;
 mod calibration;
 pub(crate) mod capture;

@@ -74,6 +74,10 @@ palette! {
     /// Etapa do histórico com falha e etapa afetada por ela.
     failed_fill = rgb(253, 225, 225), rgb(84, 38, 42);
     affected_fill = rgb(255, 238, 214), rgb(82, 60, 30);
+    /// Eixos X, Y e Z do indicador de orientação (vermelho, verde e azul).
+    axis_x = rgb(210, 62, 62), rgb(236, 98, 98);
+    axis_y = rgb(46, 150, 84), rgb(88, 200, 126);
+    axis_z = rgb(46, 112, 200), rgb(98, 160, 244);
     green = rgb(30, 126, 88), rgb(76, 192, 142);
     warning = rgb(157, 93, 15), rgb(232, 164, 74);
     danger = rgb(189, 63, 68), rgb(238, 104, 110);

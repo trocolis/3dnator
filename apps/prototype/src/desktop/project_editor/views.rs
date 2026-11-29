@@ -815,6 +815,7 @@ impl Editor {
                 if view_cube::show(ui, &mut self.viewport.camera, response.rect) {
                     self.fit_view(ui.ctx());
                 }
+                axis_indicator::show(ui, &self.viewport.camera, response.rect);
                 let visible_planes = self.work_planes_overlay(ui, response.rect);
                 if !origin_chosen
                     && self.current().plane_pick.is_some()
