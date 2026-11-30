@@ -1,5 +1,9 @@
 # Histórico de mudanças
 
+## 0.66.1 — 29/11/2026
+
+- Limite de elementos por projeto (`MAX_ELEMENTS`) elevado de 10 mil para 50 mil. A contagem inclui peças, corpos (inclusive os ocultos do histórico), instâncias, planos e cada ponto, entidade e restrição de rascunho; montagens reais como a impressora 3D (≈ 9,9 mil elementos) já esbarravam no teto, e qualquer edição que somasse algumas dezenas de elementos falhava com "O projeto excede dez mil elementos neste protótipo", sem que apagar poucos objetos resolvesse.
+
 ## 0.66.0 — 29/11/2026
 
 - Área de visualização: novo indicador de orientação dos eixos X (vermelho), Y (verde) e Z (azul) no canto inferior direito, oposto à árvore. Acompanha a câmera, pinta os eixos mais próximos do observador por cima e atenua os voltados para trás; não captura o mouse e fica sob painéis e menus.

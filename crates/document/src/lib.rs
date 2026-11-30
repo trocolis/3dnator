@@ -18,7 +18,10 @@ pub mod selection;
 pub mod work_planes;
 pub use work_planes::{WorkPlane, WorkPlaneRecord};
 
-pub const MAX_ELEMENTS: usize = 10_000;
+/// Teto de elementos (peças, corpos, instâncias e entidades de rascunho) por projeto.
+/// Montagens reais com rascunhos detalhados passam de 10 mil; o teto protege contra arquivos
+/// corrompidos ou hostis, não contra projetos legítimos.
+pub const MAX_ELEMENTS: usize = 50_000;
 pub const MAX_SCENE_TRIANGLES: usize = 8_000_000;
 /// Total de triângulos em todos os corpos do projeto, incluindo os ocultos do histórico.
 pub const MAX_PROJECT_TRIANGLES: usize = 16_000_000;
@@ -1220,7 +1223,7 @@ impl Document {
                 .sum::<usize>();
         if count > MAX_ELEMENTS {
             return Err(DocumentError(
-                "O projeto excede dez mil elementos neste protótipo.".into(),
+                "O projeto excede cinquenta mil elementos neste protótipo.".into(),
             ));
         }
         let mut ids = HashSet::new();

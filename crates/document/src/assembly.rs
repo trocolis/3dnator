@@ -535,7 +535,7 @@ impl Document {
             {
                 if out.len() >= MAX_ELEMENTS {
                     return Err(DocumentError(
-                        "A montagem excede dez mil ocorrências visíveis.".into(),
+                        "A montagem excede cinquenta mil ocorrências visíveis.".into(),
                     ));
                 }
                 let world = placement

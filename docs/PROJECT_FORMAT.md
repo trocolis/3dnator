@@ -257,7 +257,7 @@ Referências por índice (`FaceRef::Index`, `EdgeRef::Index`) ficam para faces e
 ## Integridade e limites
 
 - Até 256 MiB de arquivo, 512 MiB descompactados e 8 MiB de manifesto.
-- Até dez mil elementos, dois milhões de triângulos e seis milhões de vértices, com limites também na cena resultante das instâncias visíveis.
+- Até cinquenta mil elementos, dois milhões de triângulos e seis milhões de vértices, com limites também na cena resultante das instâncias visíveis.
 - Validação de números finitos, índices, triângulos, nomes, identificadores únicos e referências entre peças, instâncias, rascunhos e operações.
 - `face_names` só é aceito em corpos com B-rep; cada nome tem até 256 bytes e nenhum caractere NUL.
 - Caminhos de malha e B-rep são derivados dos identificadores. O leitor não extrai entradas para disco nem segue caminhos externos.
