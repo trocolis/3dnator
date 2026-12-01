@@ -105,7 +105,22 @@ pub(super) struct Tree<'a> {
     /// Caminho da peça cuja pasta Referências está sendo desenhada: o cabeçalho da pasta
     /// é desenhado logo após a definição, antes dos nós internos.
     references_owner: Option<Vec<InstanceId>>,
+    /// Item selecionado a levar à vista neste quadro: a seleção mudou desde o último quadro
+    /// desenhado, então os ancestrais foram abertos e a linha dele rola até aparecer.
+    reveal: Option<Selection>,
+    /// A linha de `reveal` já foi rolada para a vista neste quadro.
+    scrolled: bool,
+    /// Algum nó ainda anima a abertura: as linhas abaixo dele ainda não estão no lugar final.
+    animating: bool,
     pub intents: Vec<Intent>,
+}
+
+/// Estado da revelação da seleção, por aba: a seleção já tratada e se a rolagem ainda está
+/// pendente (a abertura dos nós é animada e move a linha por alguns quadros).
+#[derive(Clone, Default)]
+struct RevealState {
+    handled: Vec<Selection>,
+    pending: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -257,8 +272,139 @@ impl<'a> Tree<'a> {
             busy,
             section_open,
             references_owner: None,
+            reveal: None,
+            scrolled: false,
+            animating: false,
             intents: Vec::new(),
         }
+    }
+
+    /// Leva a seleção à vista: ao mudar, abre os nós que contêm o item selecionado; a linha
+    /// dele rola até aparecer enquanto os nós terminam de abrir (`reveal_row`). Só o último
+    /// item selecionado conduz a rolagem. O usuário continua livre para recolher nós depois.
+    fn begin_reveal(&mut self, ui: &egui::Ui) {
+        let key = self.id("reveal");
+        let mut state = ui
+            .ctx()
+            .data_mut(|d| d.get_temp::<RevealState>(key))
+            .unwrap_or_default();
+        if state.handled != self.tab.selected {
+            state.handled = self.tab.selected.clone();
+            state.pending = self.tab.selection.is_some();
+            if let Some(target) = self.tab.selection {
+                for node in self.nodes_to_open(target) {
+                    let mut collapsing =
+                        egui::collapsing_header::CollapsingState::load_with_default_open(
+                            ui.ctx(),
+                            node,
+                            false,
+                        );
+                    collapsing.set_open(true);
+                    collapsing.store(ui.ctx());
+                }
+            }
+        }
+        if state.pending {
+            self.reveal = self.tab.selection;
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(key, state));
+    }
+
+    /// Fecha a revelação quando a abertura dos nós terminou (ou a linha não existe).
+    fn end_reveal(&mut self, ui: &egui::Ui) {
+        if self.reveal.is_none() || self.animating {
+            return;
+        }
+        let key = self.id("reveal");
+        ui.ctx().data_mut(|d| {
+            if let Some(state) = d.get_temp::<RevealState>(key) {
+                d.insert_temp(
+                    key,
+                    RevealState {
+                        pending: false,
+                        ..state
+                    },
+                );
+            }
+        });
+    }
+
+    /// Rola até a linha do item selecionado que está sendo revelado, uma vez por quadro.
+    fn reveal_row(&mut self, response: &egui::Response, item: Selection) {
+        if self.reveal == Some(item) && !self.scrolled {
+            self.scrolled = true;
+            response.scroll_to_me(None);
+        }
+    }
+
+    /// Nós (peças e pastas) que precisam estar abertos para mostrar o item. Percorre todas
+    /// as ocorrências da peça dona, pois uma subpeça pode aparecer sob vários pais.
+    fn nodes_to_open(&self, target: Selection) -> Vec<egui::Id> {
+        fn walk(
+            tree: &Tree,
+            target: Selection,
+            path: &mut Vec<u64>,
+            instance: &Instance,
+            out: &mut Vec<egui::Id>,
+        ) -> bool {
+            let document = tree.document;
+            let Some(part) = document.part(instance.part) else {
+                return false;
+            };
+            if part.reference || path.len() > 64 {
+                // Referência é linha sem filhos: só importa se ela mesma for o alvo.
+                return target == Selection::Instance(instance.id);
+            }
+            let mut found = false;
+            let mut inner = Vec::new();
+            for child in document
+                .instances()
+                .iter()
+                .filter(|i| i.parent == Some(part.id))
+            {
+                path.push(child.id.0);
+                let mut below = Vec::new();
+                if walk(tree, target, path, child, &mut below) {
+                    let reference = document.part(child.part).is_some_and(|p| p.reference);
+                    let folder = if reference {
+                        "part-references"
+                    } else {
+                        "subparts"
+                    };
+                    below.push(tree.id((folder, &path[..path.len() - 1])));
+                    inner.extend(below);
+                    found = true;
+                }
+                path.pop();
+            }
+            match target {
+                Selection::Body { part: owner, .. } if owner == part.id => {
+                    inner.push(tree.id(("bodies", &*path)));
+                    found = true;
+                }
+                Selection::Instance(id) if id == instance.id => found = true,
+                _ => {}
+            }
+            if found {
+                // O nó da própria peça só precisa abrir se o alvo estiver dentro dela.
+                if target != Selection::Instance(instance.id) {
+                    inner.push(tree.id(("part", &*path)));
+                }
+                out.extend(inner);
+            }
+            found
+        }
+        let document = self.document;
+        let mut out = Vec::new();
+        for root in document.instances().iter().filter(|i| i.parent.is_none()) {
+            let mut below = Vec::new();
+            if walk(self, target, &mut vec![root.id.0], root, &mut below) {
+                let reference = document.part(root.part).is_some_and(|p| p.reference);
+                below.push(self.id(if reference { "imported" } else { "parts" }));
+                out.extend(below);
+            }
+        }
+        out
     }
 
     fn id(&self, key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
@@ -307,6 +453,10 @@ impl<'a> Tree<'a> {
             id,
             default_open,
         );
+        let openness = state.openness(ui.ctx());
+        if state.is_open() && openness < 1. {
+            self.animating = true;
+        }
         let mut toggle = false;
         let mut response = state.show_header(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.;
@@ -432,10 +582,12 @@ impl<'a> Tree<'a> {
         ui.spacing_mut().indent = 14.;
         ui.spacing_mut().item_spacing.y = 0.;
         ui.spacing_mut().interact_size.y = 20.;
+        self.begin_reveal(ui);
         self.project_body(ui, true);
         self.groups(ui);
         self.analyses(ui);
         self.sheets(ui);
+        self.end_reveal(ui);
     }
 
     fn project_body(&mut self, ui: &mut egui::Ui, shown: bool) {
@@ -575,6 +727,7 @@ impl<'a> Tree<'a> {
                 text(T::ReferenceModelHint),
             )
             .interact(egui::Sense::drag());
+            tree.reveal_row(&response, Selection::Instance(instance.id));
             tree.isolation_badge(ui, &response, instance.id);
             // Arrastada até uma peça ou pasta Referências, muda de dono na mesma posição.
             if !tree.busy {
@@ -681,6 +834,7 @@ impl<'a> Tree<'a> {
                     &part.name,
                 )
                 .interact(egui::Sense::drag());
+                tree.reveal_row(&response, Selection::Instance(instance.id));
                 tree.isolation_badge(ui, &response, instance.id);
                 if !tree.busy {
                     response.dnd_set_drag_payload(Dragged::Instance(
@@ -953,6 +1107,7 @@ impl<'a> Tree<'a> {
                 !(parent_shown && body.visible),
             )
             .interact(egui::Sense::drag());
+            tree.reveal_row(&response, target);
             if !tree.busy {
                 response.dnd_set_drag_payload(Dragged::Body(body.id));
             }

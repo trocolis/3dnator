@@ -1,5 +1,9 @@
 # Histórico de mudanças
 
+## 0.66.2 — 30/11/2026
+
+- Árvore do projeto: ao selecionar um elemento (na área de visualização, por busca ou por outro meio), a árvore abre as peças e pastas que o contêm e rola até a linha dele. A abertura só acontece quando a seleção muda, então recolher um nó em seguida continua valendo.
+
 ## 0.66.1 — 29/11/2026
 
 - Limite de elementos por projeto (`MAX_ELEMENTS`) elevado de 10 mil para 50 mil. A contagem inclui peças, corpos (inclusive os ocultos do histórico), instâncias, planos e cada ponto, entidade e restrição de rascunho; montagens reais como a impressora 3D (≈ 9,9 mil elementos) já esbarravam no teto, e qualquer edição que somasse algumas dezenas de elementos falhava com "O projeto excede dez mil elementos neste protótipo", sem que apagar poucos objetos resolvesse.
